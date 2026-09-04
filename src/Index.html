@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title><?= config.APP_TITLE ?></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --paper: #F6F1E4;
+      --paper-raised: #FBF8F0;
+      --ink: #1F3630;
+      --ink-soft: #4A5C55;
+      --rule: #CBC0A3;
+      --brass: #A9782F;
+      --brass-deep: #8A611F;
+      --stamp: #8C2F26;
+      --green-ok: #3C6E52;
+      --shadow: rgba(31,54,48,0.12);
+    }
+    *{box-sizing:border-box;}
+    html,body{margin:0;padding:0;}
+    body{
+      background: var(--paper);
+      background-image: repeating-linear-gradient(0deg, rgba(169,120,47,0.05) 0px, rgba(169,120,47,0.05) 1px, transparent 1px, transparent 44px);
+      color: var(--ink);
+      font-family: 'Inter', sans-serif;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap{ max-width: 1000px; margin: 0 auto; padding: 28px 20px 80px; }
+    header.top{
+      display:flex; align-items:baseline; justify-content:space-between;
+      border-bottom: 2px solid var(--brass);
+      padding-bottom: 18px; margin-bottom: 22px; flex-wrap: wrap; gap: 10px;
+    }
+    .title-block .eyebrow{
+      font-family:'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--brass-deep); font-weight: 600; margin-bottom: 4px;
+    }
+    .title-block h1{
+      font-family:'Fraunces', serif; font-weight: 700; font-size: 34px; margin: 0; line-height: 1.1;
+    }
+    .summary{ display:flex; gap: 28px; }
+    .summary .stat{ text-align:right; }
+    .summary .stat .label{ font-size: 11px; text-transform:uppercase; letter-spacing:0.08em; color: var(--ink-soft); font-weight:600; margin-bottom:2px; }
+    .summary .stat .value{ font-family:'IBM Plex Mono', monospace; font-size: 24px; font-weight: 600; }
+    .summary .stat.paid .value{ color: var(--green-ok); }
+    .summary .stat.due .value{ color: var(--stamp); }
+
+    .grid{ display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+
+    .card{
+      position:relative; background: var(--paper-raised); border: 1px solid var(--rule);
+      border-radius: 10px; padding: 20px 18px; box-shadow: 0 2px 0 var(--shadow); overflow: hidden;
+    }
+    .card.all-paid{ background: #F3F7F1; border-color: #cfe0d3; }
+
+    .card-head{ display:flex; align-items:baseline; justify-content:space-between; }
+    .room-no{ font-family:'Fraunces', serif; font-size: 28px; font-weight: 700; line-height:1; }
+    .details-link{
+      font-size: 11px; color: var(--ink-soft); text-decoration: underline; cursor:pointer;
+      background:none; border:none; padding:0; font-family:'Inter',sans-serif;
+    }
+
+    .line{ margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--rule); }
+    .line:first-of-type{ border-top: none; margin-top: 14px; }
+    .line-label{ font-size: 11px; text-transform:uppercase; letter-spacing:0.06em; color: var(--ink-soft); font-weight:600; margin-bottom: 6px; }
+    .line-row{ display:flex; align-items:baseline; justify-content:space-between; }
+    .line-amount{ font-family:'IBM Plex Mono', monospace; font-size: 22px; font-weight: 600; }
+    .rupee{ font-size: 14px; color: var(--ink-soft); margin-right:2px; }
+
+    .btn-pay{
+      margin-top: 10px; width: 100%; padding: 11px 0; font-size: 15px; font-weight: 700;
+      font-family:'Inter',sans-serif; border: none; border-radius: 8px;
+      background: var(--ink); color: var(--paper); cursor: pointer;
+    }
+    .btn-pay.dues-btn{ background: var(--stamp); }
+    .btn-pay:disabled{ opacity:0.5; cursor: default; }
+
+    .paid-line{ display:flex; align-items:center; justify-content:space-between; margin-top: 4px; }
+    .paid-line .when{ font-family:'IBM Plex Mono', monospace; font-size: 11px; color: var(--green-ok); }
+    .undo{ background:none; border:none; color: var(--ink-soft); text-decoration: underline; font-size: 11px; cursor:pointer; padding:0; font-family:'Inter',sans-serif; }
+
+    .footer-bar{ margin-top: 34px; display:flex; flex-direction:column; align-items:center; gap:10px; }
+    .download{
+      display:inline-flex; align-items:center; gap:8px; padding: 14px 26px; border-radius: 8px;
+      border: 2px solid var(--ink); background: transparent; color: var(--ink); font-weight:700; font-size:15px;
+      font-family:'Inter',sans-serif; cursor:pointer; text-decoration:none;
+    }
+    .download:hover{ background: var(--ink); color: var(--paper); }
+    .download-note{ font-size: 12px; color: var(--ink-soft); text-align:center; max-width:420px; }
+
+    .overlay{ position:fixed; inset:0; background: rgba(31,54,48,0.45); display:none; align-items:center; justify-content:center; z-index: 50; padding: 20px; }
+    .overlay.open{ display:flex; }
+    .modal{ background: var(--paper-raised); border-radius: 14px; padding: 28px 26px; width: 100%; max-width: 380px; box-shadow: 0 20px 50px rgba(0,0,0,0.25); max-height: 88vh; overflow-y:auto; }
+    .modal h2{ font-family:'Fraunces', serif; font-size: 24px; margin: 0 0 4px; }
+    .modal p{ margin:0 0 18px; color:var(--ink-soft); font-size:14px; }
+    .modal label{ font-size:12px; font-weight:600; color:var(--ink-soft); text-transform:uppercase; letter-spacing:0.06em; display:block; margin-top:14px; }
+    .modal input{
+      width:100%; font-family:'IBM Plex Mono', monospace; font-size: 20px; padding: 10px 12px; margin: 6px 0 4px;
+      border: 2px solid var(--rule); border-radius: 8px; background: var(--paper); color: var(--ink);
+    }
+    .modal input:focus{ outline:none; border-color: var(--brass); }
+    .modal-actions{ display:flex; gap:10px; margin-top:20px; }
+    .modal-actions button{ flex:1; padding: 14px 0; border-radius:8px; font-size:16px; font-weight:700; border:none; cursor:pointer; font-family:'Inter',sans-serif; }
+    .confirm-btn{ background: var(--ink); color: var(--paper); }
+    .cancel-btn{ background: transparent; color: var(--ink-soft); border:2px solid var(--rule) !important; }
+
+    .info-row{ display:flex; justify-content:space-between; font-size:14px; margin-top:8px; color:var(--ink-soft); }
+    .info-row b{ color: var(--ink); font-family:'IBM Plex Mono', monospace; }
+
+    .settlement-box{
+      margin-top: 18px; padding: 16px; border-radius: 10px; background: var(--paper);
+      border: 2px solid var(--rule);
+    }
+    .settlement-box.refund{ border-color: var(--green-ok); }
+    .settlement-box.owes{ border-color: var(--stamp); }
+    .settlement-title{ font-size: 11px; text-transform:uppercase; letter-spacing:0.06em; font-weight:700; color:var(--ink-soft); margin-bottom:8px; }
+    .settlement-amount{ font-family:'IBM Plex Mono', monospace; font-size: 26px; font-weight: 700; }
+    .settlement-box.refund .settlement-amount{ color: var(--green-ok); }
+    .settlement-box.owes .settlement-amount{ color: var(--stamp); }
+    .settlement-sub{ font-size:12px; color:var(--ink-soft); margin-top:4px; }
+
+    .loading{ text-align:center; padding: 60px 0; color: var(--ink-soft); font-family:'IBM Plex Mono', monospace; }
+    .error-box{ background:#F7E6E4; border:1px solid var(--stamp); color:var(--stamp); padding:16px; border-radius:8px; margin-bottom:20px; font-size:14px; }
+
+    @media (max-width: 460px){
+      .title-block h1{ font-size: 26px; }
+      .summary{ gap: 16px; }
+      .summary .stat .value{ font-size: 19px; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <div class="title-block">
+      <div class="eyebrow" id="monthLabel"><?= config.APP_TITLE ?></div>
+      <h1>This Month's Rent</h1>
+    </div>
+    <div class="summary">
+      <div class="stat paid"><div class="label">Collected</div><div class="value" id="collectedVal">—</div></div>
+      <div class="stat due"><div class="label">Pending</div><div class="value" id="pendingVal">—</div></div>
+    </div>
+  </header>
+
+  <div id="errorBox"></div>
+  <div id="loading" class="loading">Loading…</div>
+  <div class="grid" id="grid"></div>
+
+  <div class="footer-bar">
+    <a class="download" href="<?= excelUrl ?>" target="_blank" rel="noopener">⬇ Download Excel</a>
+    <div class="download-note">Every month gets its own tab automatically inside this one file — this download always includes the full history.</div>
+  </div>
+</div>
+
+<div class="overlay" id="payOverlay">
+  <div class="modal">
+    <h2 id="payModalTitle"></h2>
+    <p id="payModalSubtitle">Confirm amount received</p>
+    <label id="payAmountLabel">Amount</label>
+    <input type="number" id="payAmount" inputmode="numeric">
+    <div class="modal-actions">
+      <button class="cancel-btn" onclick="closePayModal()">Cancel</button>
+      <button class="confirm-btn" id="payConfirmBtn" onclick="confirmPay()">Mark Paid</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="detailOverlay">
+  <div class="modal">
+    <h2 id="detailRoomTitle"></h2>
+    <p>Move-in / move-out details</p>
+
+    <div class="info-row"><span>Monthly rent</span><b id="detailRent">—</b></div>
+    <div class="info-row"><span>Advance held</span><b id="detailAdvance">—</b></div>
+
+    <label>Date of joining</label>
+    <input type="date" id="detailDoj">
+
+    <label>Date of exit (leave blank if still staying)</label>
+    <input type="date" id="detailDoe">
+
+    <div id="settlementBox"></div>
+
+    <div class="modal-actions">
+      <button class="cancel-btn" onclick="closeDetailModal()">Close</button>
+      <button class="confirm-btn" id="detailSaveBtn" onclick="saveDetails()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Settings come straight from Config.gs — nothing is hardcoded here.
+  const CFG = <?!= JSON.stringify(config) ?>;
+
+  let currentData = null;
+  let activePay = null;
+  let activeDetailRoom = null;
+
+  function fmt(n){
+    return CFG.CURRENCY_SYMBOL + Math.round(n).toLocaleString(CFG.NUMBER_LOCALE);
+  }
+  function num(n){
+    return Math.round(n).toLocaleString(CFG.NUMBER_LOCALE);
+  }
+
+  document.getElementById('payAmountLabel').textContent = 'Amount (' + CFG.CURRENCY_SYMBOL + ')';
+
+  function load(){
+    document.getElementById('loading').style.display = 'block';
+    google.script.run.withSuccessHandler(onData).withFailureHandler(onError).getCurrentMonthData();
+  }
+
+  function onError(err){
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('errorBox').innerHTML =
+      '<div class="error-box">Something went wrong: ' + (err && err.message ? err.message : err) + '</div>';
+  }
+
+  function onData(data){
+    currentData = data;
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('errorBox').innerHTML = '';
+    document.getElementById('monthLabel').textContent = CFG.APP_TITLE + ' · ' + data.monthLabel;
+    document.getElementById('collectedVal').textContent = fmt(data.collected);
+    document.getElementById('pendingVal').textContent = fmt(data.pending);
+    render();
+  }
+
+  function render(){
+    const grid = document.getElementById('grid');
+    grid.innerHTML = '';
+
+    if (!currentData.rooms.length){
+      grid.innerHTML = '<div class="loading">Nothing set up yet. Add rows to the "'
+        + CFG.ROOMS_SHEET_NAME + '" tab of the sheet.</div>';
+      return;
+    }
+
+    currentData.rooms.forEach(r => {
+      const allPaid = r.rentIsPaid && r.duesIsPaid;
+      const card = document.createElement('div');
+      card.className = 'card' + (allPaid ? ' all-paid' : '');
+
+      const rentLine = r.rentIsPaid
+        ? `<div class="paid-line"><span class="when">Rent paid · ${r.rentPaidAt}</span><button class="undo" onclick="undo('${r.room}','rent')">Undo</button></div>`
+        : `<button class="btn-pay" onclick="openPayModal('${r.room}','rent',${r.rentDue})">Mark Rent Paid</button>`;
+
+      let duesLine = '';
+      if (r.hasDues){
+        duesLine = `
+          <div class="line">
+            <div class="line-label">Pending dues</div>
+            <div class="line-row">
+              <div class="line-amount"><span class="rupee">${CFG.CURRENCY_SYMBOL}</span>${num(r.prevBalance)}</div>
+            </div>
+            ${ r.duesIsPaid
+                ? `<div class="paid-line"><span class="when">Dues paid · ${r.duesPaidAt}</span><button class="undo" onclick="undo('${r.room}','dues')">Undo</button></div>`
+                : `<button class="btn-pay dues-btn" onclick="openPayModal('${r.room}','dues',${r.prevBalance})">Mark Dues Paid</button>`
+            }
+          </div>`;
+      }
+
+      card.innerHTML = `
+        <div class="card-head">
+          <div class="room-no">${r.room}</div>
+          <button class="details-link" onclick="openDetailModal('${r.room}')">Details</button>
+        </div>
+        <div class="line">
+          <div class="line-label">This month's rent</div>
+          <div class="line-row">
+            <div class="line-amount"><span class="rupee">${CFG.CURRENCY_SYMBOL}</span>${num(r.rentDue)}</div>
+          </div>
+          ${rentLine}
+        </div>
+        ${duesLine}
+      `;
+      grid.appendChild(card);
+    });
+  }
+
+  function openPayModal(room, type, due){
+    activePay = { room, type };
+    document.getElementById('payModalTitle').textContent = CFG.UNIT_LABEL + ' ' + room;
+    document.getElementById('payModalSubtitle').textContent =
+      (type === 'rent' ? "Confirm this month's rent received" : "Confirm dues payment received");
+    document.getElementById('payAmount').value = due;
+    document.getElementById('payOverlay').classList.add('open');
+  }
+  function closePayModal(){
+    document.getElementById('payOverlay').classList.remove('open');
+    activePay = null;
+  }
+  function confirmPay(){
+    const amt = Number(document.getElementById('payAmount').value) || 0;
+    const { room, type } = activePay;
+    document.getElementById('payConfirmBtn').disabled = true;
+    google.script.run.withSuccessHandler(function(res){
+      document.getElementById('payConfirmBtn').disabled = false;
+      closePayModal();
+      if (res.success){ load(); } else { onError(res.error || 'Could not save this payment.'); }
+    }).withFailureHandler(function(err){
+      document.getElementById('payConfirmBtn').disabled = false;
+      onError(err);
+    }).markPaid(room, type, amt);
+  }
+  function undo(room, type){
+    google.script.run.withSuccessHandler(function(){ load(); }).withFailureHandler(onError).undoPaid(room, type);
+  }
+
+  function openDetailModal(room){
+    activeDetailRoom = room;
+    document.getElementById('detailRoomTitle').textContent = CFG.UNIT_LABEL + ' ' + room;
+    document.getElementById('settlementBox').innerHTML = '';
+    document.getElementById('detailOverlay').classList.add('open');
+    google.script.run.withSuccessHandler(fillDetail).withFailureHandler(onError).getRoomDetails(room);
+  }
+  function fillDetail(d){
+    if (d.error){ onError(d.error); return; }
+    document.getElementById('detailRent').textContent = fmt(d.rent);
+    document.getElementById('detailAdvance').textContent = fmt(d.advance);
+    document.getElementById('detailDoj').value = d.dojInput || '';
+    document.getElementById('detailDoe').value = d.doeInput || '';
+    renderSettlement(d);
+  }
+  function renderSettlement(d){
+    const box = document.getElementById('settlementBox');
+    if (!d.hasDoe){ box.innerHTML = ''; return; }
+    const isRefund = d.settlement >= 0;
+    box.innerHTML = `
+      <div class="settlement-box ${isRefund ? 'refund' : 'owes'}">
+        <div class="settlement-title">${isRefund ? 'Refund due to tenant' : 'Tenant still owes'}</div>
+        <div class="settlement-amount">${fmt(Math.abs(d.settlement))}</div>
+        <div class="settlement-sub">Advance ${fmt(d.advance)} minus outstanding dues ${fmt(d.outstanding)}</div>
+      </div>
+    `;
+  }
+  function closeDetailModal(){
+    document.getElementById('detailOverlay').classList.remove('open');
+    activeDetailRoom = null;
+  }
+  function saveDetails(){
+    const doj = document.getElementById('detailDoj').value;
+    const doe = document.getElementById('detailDoe').value;
+    document.getElementById('detailSaveBtn').disabled = true;
+    google.script.run.withSuccessHandler(function(d){
+      document.getElementById('detailSaveBtn').disabled = false;
+      fillDetail(d);
+    }).withFailureHandler(function(err){
+      document.getElementById('detailSaveBtn').disabled = false;
+      onError(err);
+    }).saveRoomDates(activeDetailRoom, doj, doe);
+  }
+
+  load();
+</script>
+</body>
+</html>
