@@ -1,0 +1,18 @@
+# clasp — contains YOUR script id, keep it out of git
+.clasp.json
+.clasprc.json
+
+# Any real data or credentials
+*.xlsx
+*.csv
+credentials.json
+token.json
+.env
+.env.*
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/

@@ -1,0 +1,320 @@
+# Rent Tracker
+
+A one-tap rent ledger for small landlords, built on Google Sheets + Google Apps Script.
+
+Open a web page, tap a room, confirm the amount. The payment lands in a Google Sheet
+with a timestamp, unpaid rent rolls forward automatically, and the whole history is one
+click away as an Excel file.
+
+No server. No database. No hosting bill. No API keys.
+
+---
+
+## Why this exists
+
+A lot of small landlords — people with five, ten, twenty units — track rent in a
+spreadsheet by hand. Payments arrive over UPI, bank transfer, or cash, usually
+announced by a screenshot on WhatsApp. Somebody then has to open the spreadsheet
+and type in the date, the time, the name, and the amount. Every month. For every tenant.
+
+That works, but it breaks down in predictable ways:
+
+- **It's slow.** Twenty tenants means twenty rounds of typing into small cells.
+- **It's error-prone.** A mistyped amount or a skipped row is easy to make and hard to spot.
+- **Dues get lost.** When someone pays only part of their rent, the shortfall lives in
+  somebody's head instead of in the sheet, and it quietly disappears next month.
+- **Spreadsheets are hostile on a phone.** Anyone who has tried to edit cell H14 on a
+  phone screen knows the feeling.
+- **It's not friendly to non-technical users.** If the person doing the entry isn't
+  comfortable with spreadsheets, the whole thing becomes a chore they dread.
+
+The insight behind this project is that the landlord almost never needs to *type*
+anything. The rent for each unit is a fixed, known number. What actually happens each
+month is a yes/no decision: **did this unit pay, or not?**
+
+So the interface should be one tap per unit — not a spreadsheet cell. The spreadsheet
+should still exist underneath, because it's a format everyone understands and can hand
+to an accountant. It just shouldn't be the thing you touch every day.
+
+That's what this is: a tap-friendly front door to a spreadsheet you already trust.
+
+---
+
+## What it does
+
+| | |
+|---|---|
+| **Tap to record a payment** | One button per unit. The amount is pre-filled from the master list — you only change it if the payment was unusual. |
+| **Automatic timestamps** | Every payment records the exact date and time it was marked, so there's a real audit trail. |
+| **Dues carry forward** | If rent isn't fully paid, the shortfall becomes next month's opening balance. It cannot silently vanish. |
+| **Dues paid separately** | Old dues and this month's rent are two separate buttons, so a tenant clearing an old balance doesn't get muddled with the current month. |
+| **Undo** | Marked the wrong unit? One click reverses it, timestamp and all. |
+| **A new tab every month** | `Sep 2026`, `Oct 2026`, and so on — created automatically the first time you open the app in a new month. |
+| **Move-in / move-out tracking** | Each unit stores a date of joining and a date of exit, editable from the web page. |
+| **Automatic final settlement** | Enter a date of exit and the app shows the refund due (advance held minus outstanding dues) — or what the tenant still owes. |
+| **Excel export** | One button downloads the entire workbook, every month included, as `.xlsx`. |
+| **Works everywhere** | Phone, tablet, laptop. It's a normal web page. |
+
+---
+
+## How it works
+
+```
+   ┌──────────────────────┐
+   │  Web page (Index)    │   Tap "Mark Rent Paid"
+   │  runs in any browser │
+   └──────────┬───────────┘
+              │  google.script.run
+              ▼
+   ┌──────────────────────┐
+   │  Apps Script (Code)  │   Finds the row, writes the amount
+   │  runs on Google      │   + timestamp, recalculates balance
+   └──────────┬───────────┘
+              │
+              ▼
+   ┌──────────────────────┐
+   │  Google Sheet        │   Rooms  +  one tab per month
+   │  your actual data    │   Download as .xlsx anytime
+   └──────────────────────┘
+```
+
+The whole thing is a **container-bound** Apps Script — the code lives inside the
+spreadsheet itself. That's why there's no API key anywhere: the script already has
+permission to read and write its own sheet, and Google handles the authentication.
+
+The one formula that makes the ledger honest:
+
+```
+NewBalance = (RentDue − RentPaid) + (PrevBalance − DuesPaid)
+```
+
+That number becomes next month's `PrevBalance`. Nothing gets written off unless
+someone explicitly pays it.
+
+---
+
+## Setup — step by step
+
+You'll need a Google account. That's the only requirement. Budget about ten minutes.
+
+### 1. Create the spreadsheet
+
+1. Go to [sheets.new](https://sheets.new) to create a blank Google Sheet.
+2. Rename it something like **Rent Ledger** (top-left corner).
+
+### 2. Open the script editor
+
+1. In the sheet, click **Extensions → Apps Script**.
+2. A new tab opens with a file called `Code.gs` containing an empty `myFunction()`.
+3. Rename the project (top-left, where it says "Untitled project") to **Rent Tracker**.
+
+### 3. Add the code
+
+You're going to create three files. Copy the contents from the [`src/`](src/) folder of
+this repo.
+
+**File 1 — `Config.gs`**
+
+1. Click the **+** next to "Files" → **Script**.
+2. Name it `Config` (Apps Script adds the `.gs` itself).
+3. Delete anything in it and paste all of [`src/Config.gs`](src/Config.gs).
+
+**File 2 — `Code.gs`**
+
+1. Click on the existing `Code.gs` file.
+2. Select everything (`Ctrl/Cmd + A`), delete it, and paste all of [`src/Code.gs`](src/Code.gs).
+
+**File 3 — `Index.html`**
+
+1. Click the **+** next to "Files" → **HTML**.
+2. Name it `Index` — this name matters, `Code.gs` looks for it exactly.
+3. Delete the placeholder content and paste all of [`src/Index.html`](src/Index.html).
+
+Click the **save** icon (or `Ctrl/Cmd + S`).
+
+### 4. Set your project timezone
+
+Timestamps use the script's timezone, so it's worth getting right.
+
+1. Click the **gear icon** (Project Settings) in the left sidebar.
+2. Tick **"Show `appsscript.json` manifest file in editor"**.
+3. Go back to the editor, open `appsscript.json`, and set `"timeZone"` to yours —
+   for example `"Asia/Kolkata"`, `"America/New_York"`, `"Europe/London"`.
+   ([Full list of timezone names](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones))
+
+### 5. Adjust the settings
+
+Open `Config.gs` and change anything you'd like:
+
+```js
+const CONFIG = {
+  APP_TITLE: 'Rent Ledger',       // page title
+  UNIT_LABEL: 'Room',             // 'Room', 'Flat', 'Unit', 'Shop'...
+  CURRENCY_SYMBOL: '₹',           // '$', '€', '£'...
+  NUMBER_LOCALE: 'en-IN',         // 'en-US' for 100,000-style grouping
+  ROOMS_SHEET_NAME: 'Rooms',      // name of the master-list tab
+  TIMESTAMP_FORMAT: 'd MMM, h:mm a'
+};
+```
+
+### 6. Create the Rooms tab
+
+Two ways to do this — pick either.
+
+**Option A — let the script do it.** In the editor, choose `setupSampleData` from
+the function dropdown at the top and click **Run**. Google will ask you to authorize
+the script the first time (see the note below). It creates a `Rooms` tab with three
+example rows for you to replace.
+
+**Option B — do it by hand.** In your spreadsheet, create a tab named exactly `Rooms`
+and put these headers in row 1:
+
+| Room | Rent | Advance | DOJ | DOE | Notes |
+|------|------|---------|-----|-----|-------|
+| A-101 | 8000  | 16000 | 2025-01-15 | | |
+| A-102 | 9500  | 19000 | 2025-03-01 | | |
+| B-201 | 12000 | 24000 | 2024-11-10 | | |
+
+- **Room** — any label you like: `A-101`, `Flat-3`, `Shop-2`. It just has to be unique.
+- **Rent** — the fixed monthly rent for that unit. Numbers only, no currency symbol.
+- **Advance** — the security deposit you're holding. Used for the exit settlement.
+- **DOJ** — date of joining, in `YYYY-MM-DD` format.
+- **DOE** — date of exit. Leave blank while the tenant is still there.
+- **Notes** — free text, ignored by the app.
+
+> **About that authorization screen:** the first time you run the script, Google shows
+> "This app isn't verified". That's expected — it's *your* script, running in *your*
+> account, on *your* sheet, and Google hasn't reviewed it because it was never
+> submitted for review. Click **Advanced → Go to Rent Tracker (unsafe)** and allow it.
+
+### 7. Deploy it as a web app
+
+1. Click **Deploy → New deployment**.
+2. Click the gear next to "Select type" and choose **Web app**.
+3. Fill in:
+   - **Description:** anything, e.g. `v1`
+   - **Execute as:** **Me**
+   - **Who has access:** pick one —
+     - **Only myself** — most private, you must be signed in to your Google account.
+     - **Anyone with Google account** — lets you share with a partner or family member.
+     - **Anyone** — no sign-in needed. Convenient, but anyone with the link can mark
+       payments. Only pick this if the link stays private.
+4. Click **Deploy**, authorize if asked, and copy the **Web app URL**.
+
+### 8. Put it on the home screen
+
+The URL is a normal web page, so it can live on a phone home screen like an app:
+
+- **Android (Chrome):** open the link → ⋮ menu → **Add to Home screen**
+- **iPhone (Safari):** open the link → Share → **Add to Home Screen**
+
+Done. Tapping that icon opens the ledger.
+
+---
+
+## Daily use
+
+1. Open the app. It shows every unit as a card with this month's rent.
+2. A payment comes in → tap **Mark Rent Paid** on that unit → confirm the amount → done.
+3. If a unit has an old balance, it also shows **Mark Dues Paid** as a separate button.
+4. Tapping **Details** on any card lets you edit move-in / move-out dates and shows the
+   settlement figure once an exit date is set.
+5. **Download Excel** at the bottom gives you the whole workbook, all months included.
+
+At the start of a new month, the first person to open the app creates that month's tab
+automatically, with any unpaid balances already carried over.
+
+---
+
+## Repo layout
+
+```
+rent-tracker/
+├── src/
+│   ├── Config.gs          # all your settings
+│   ├── Code.gs            # server side: sheet reads/writes, balances, settlement
+│   ├── Index.html         # the web page (HTML + CSS + JS in one file, as Apps Script wants)
+│   └── appsscript.json    # project manifest (timezone, web app access)
+├── docs/
+│   ├── SETUP.md           # the setup walkthrough, on its own
+│   └── SHEET-SCHEMA.md    # exactly what every column means
+├── .clasp.json.example    # template if you deploy with clasp instead of copy-paste
+├── .gitignore
+├── CONTRIBUTING.md
+├── LICENSE
+└── README.md
+```
+
+---
+
+## Deploying with clasp (optional)
+
+If you'd rather not copy-paste, [clasp](https://github.com/google/clasp) pushes the
+files from your machine:
+
+```bash
+npm install -g @google/clasp
+clasp login
+
+# copy the template and fill in your own script id
+cp .clasp.json.example .clasp.json
+```
+
+Find your script id in the Apps Script editor under **Project Settings → Script ID**,
+paste it into `.clasp.json`, then:
+
+```bash
+clasp push
+```
+
+`.clasp.json` is in `.gitignore` on purpose — it contains an id specific to your
+project, and it should not be committed.
+
+---
+
+## Privacy and security
+
+- **There are no API keys in this project.** The script is bound to its own spreadsheet
+  and Google handles authorization. If you ever find yourself pasting a key or a
+  spreadsheet ID into the code, something has gone wrong.
+- **Your data never leaves your Google account.** No third-party server is involved.
+  This repo contains code only — no tenant names, no amounts, no spreadsheet ids.
+- **The Excel download link is built at runtime** from the spreadsheet's own id
+  (`getExcelDownloadUrl`), so no id is ever stored in the source. Only people who can
+  open the sheet can use the link.
+- **Choose "Who has access" carefully** when deploying. "Anyone" means anyone with the
+  URL can mark payments. When in doubt, pick "Only myself".
+- **Don't commit your deployment URL** to a public repo. It isn't a password, but it's
+  a direct door to your ledger.
+
+---
+
+## Known limitations
+
+Worth knowing before you rely on it:
+
+- **Rooms added mid-month don't appear until the next month.** A month tab is filled in
+  once, when it's first created. Add the new unit to `Rooms` and also add a row to the
+  current month tab by hand if you need it immediately.
+- **Rent changes apply from the next month.** The month tab snapshots the rent at
+  creation time, which is usually what you want — but it means editing `Rent` in `Rooms`
+  won't retroactively change the current month.
+- **One payment slot per type per month.** Rent and dues each record a single amount and
+  timestamp. Someone paying rent in three instalments will need the amounts totalled by
+  hand, or the sheet edited directly.
+- **No login per user.** Access is controlled entirely by the deployment setting. Anyone
+  who can open the app can mark any unit.
+- **No partial-dues tracking within a month.** Dues are treated as one lump carried
+  forward, not as an itemised history per month.
+
+Pull requests welcome on any of these.
+
+---
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and ideas are welcome via issues.
+
+## License
+
+[MIT](LICENSE) — free to use, modify, and share.
