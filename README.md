@@ -54,7 +54,7 @@ So the interface should be one tap per unit — not a spreadsheet cell. That's t
 |---|---|---|
 | 👆 | **Tap to record** | One button per unit. The amount is pre-filled from the master list — you only change it if the payment was unusual. |
 | 🕒 | **Automatic timestamps** | Every payment records the exact date and time it was marked, so there's a real audit trail. |
-| 🔁 | **Dues carry forward** | If rent isn't fully paid, the shortfall becomes next month's opening balance. It cannot silently vanish. |
+| 🔁 | **Dues carry forward** | If rent isn't fully paid, the shortfall becomes next month's opening balance. It cannot silently vanish, even if nobody opens the app for a month. An overpayment carries forward as a credit. |
 | 🧾 | **Dues paid separately** | Old dues and this month's rent are two separate buttons, so clearing an old balance doesn't get muddled with the current month. |
 | ↩️ | **Undo** | Marked the wrong unit? One click reverses it, timestamp and all. |
 | 📅 | **A new tab every month** | `Sep 2026`, `Oct 2026`, and so on — created automatically the first time you open the app in a new month. |
@@ -191,7 +191,7 @@ Two ways to do this — pick either.
    - **Description:** anything, e.g. `v1`
    - **Execute as:** **Me**
    - **Who has access:** pick one —
-     - 🔒 **Only myself** — most private, you must be signed in to your Google account.
+     - 🔒 **Only myself** — most private, you must be signed in to your Google account. This is what `src/appsscript.json` sets.
      - 👥 **Anyone with Google account** — lets you share with a partner or family member.
      - 🌍 **Anyone** — no sign-in needed. Convenient, but anyone with the link can mark payments. Only pick this if the link stays private.
 4. Click **Deploy**, authorize if asked, and copy the **Web app URL**.
@@ -215,7 +215,7 @@ The URL is a normal web page, so it can live on a phone home screen like an app:
 4. 🚪 Tapping **Details** on any card lets you edit move-in / move-out dates and shows the settlement figure once an exit date is set.
 5. 📥 **Download Excel** at the bottom gives you the whole workbook, all months included.
 
-At the start of a new month, the first person to open the app creates that month's tab automatically, with any unpaid balances already carried over.
+At the start of a new month, the first person to open the app creates that month's tab automatically, with any unpaid balances already carried over. Months nobody opened are filled in at the same time. A unit isn't charged for months before its joining date or after its exit date.
 
 ---
 
@@ -229,6 +229,8 @@ rent-tracker/
 ├── CONTRIBUTING.md
 ├── .gitignore
 ├── .clasp.json.example        # template if you deploy with clasp
+│
+├── tests/                     # ✅ run with: node --test
 │
 ├── src/
 │   ├── Config.gs              # ⚙️ all your settings, one place
@@ -256,11 +258,13 @@ clasp login
 cp .clasp.json.example .clasp.json
 ```
 
-Find your script id in the Apps Script editor under **Project Settings → Script ID**, paste it into `.clasp.json`, then:
+Turn on the Apps Script API once at [script.google.com/home/usersettings](https://script.google.com/home/usersettings). Find your script id in the Apps Script editor under **Project Settings → Script ID**, paste it into `.clasp.json`, then:
 
 ```bash
 clasp push
 ```
+
+`clasp push` replaces the project's files, including `appsscript.json`. Set your own `timeZone` there first, and change `access` from `MYSELF` if other people use the app.
 
 `.clasp.json` is in `.gitignore` on purpose — it contains an id specific to your project, and it should not be committed.
 
@@ -302,9 +306,9 @@ clasp push
 
 Worth knowing before you rely on it:
 
-- 🆕 **Rooms added mid-month don't appear until the next month.** A month tab is filled in once, when it's first created. Add the new unit to `Rooms` and also add a row to the current month tab by hand if you need it immediately.
+- 🆕 **Rooms added mid-month don't appear until the next month.** A month tab is filled in once, when it's first created. Add the new unit to `Rooms` and also add a row to the current month tab by hand (Room, RentDue and PrevBalance are enough) if you need it immediately.
 - 💱 **Rent changes apply from the next month.** The month tab snapshots the rent at creation time, which is usually what you want — but it means editing `Rent` in `Rooms` won't retroactively change the current month.
-- 1️⃣ **One payment slot per type per month.** Rent and dues each record a single amount and timestamp. Someone paying rent in three instalments will need the amounts totalled by hand, or the sheet edited directly.
+- 1️⃣ **One payment slot per type per month.** Rent and dues each record a single amount and timestamp. For rent paid in instalments, tap Undo and mark it again with the new total. If you edit the sheet directly instead, update `NewBalance` too.
 - 👤 **No login per user.** Access is controlled entirely by the deployment setting. Anyone who can open the app can mark any unit.
 - 📉 **No partial-dues tracking within a month.** Dues are treated as one lump carried forward, not as an itemised history per month.
 

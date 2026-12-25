@@ -28,7 +28,9 @@ list of things worth fixing.
 
 1. Fork and branch.
 2. Keep changes focused — one idea per PR.
-3. Test against a **throwaway** spreadsheet with fake data. Never against real records.
+3. Run `node --test` (Node 20 or newer, nothing to install). It runs the server code against
+   a small fake spreadsheet. Then try the change on a **throwaway** spreadsheet with fake
+   data. Never on real records.
 4. Match the existing style: two-space indent, `camelCase`, and a trailing `_` on
    functions that are private to the server (`getRoomsSheet_`).
 5. If you change the sheet columns, update [`docs/SHEET-SCHEMA.md`](docs/SHEET-SCHEMA.md).
