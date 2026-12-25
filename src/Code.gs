@@ -22,12 +22,35 @@ function doGet(e) {
   tpl.config = CONFIG;
   return tpl.evaluate()
     .setTitle(CONFIG.APP_TITLE)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 function ss_() {
   return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+/**
+ * Every write goes through here, so two phones (or a double tap) can never
+ * create the same month twice or write over each other. Not re-entrant:
+ * never call it from inside itself.
+ */
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    throw new Error('The ledger is busy on another device. Please try again.');
+  }
+  try {
+    const result = fn();
+    SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Copy text as text. Without the quote, Sheets turns "=..." into a formula and "1-2" into a date. */
+function asText_(v) {
+  return typeof v === 'string' ? "'" + v : v;
 }
 
 // ---------------------------------------------------------------- sheets
@@ -48,62 +71,119 @@ function monthKey_(date) {
   return MONTHS[date.getMonth()] + ' ' + date.getFullYear();
 }
 
-function prevMonthKeyFromKey_(key) {
-  const parts = key.split(' ');
-  const mIdx = MONTHS.indexOf(parts[0]);
-  const year = Number(parts[1]);
-  const d = new Date(year, mIdx - 1, 1);
-  return monthKey_(d);
+/** 'Sep 2026' -> '2026-09', which sorts and compares correctly. '' if it isn't a month tab. */
+function monthSortKey_(key) {
+  const m = /^([A-Z][a-z]{2}) (\d{4})$/.exec(key);
+  const idx = m ? MONTHS.indexOf(m[1]) : -1;
+  return idx < 0 ? '' : m[2] + '-' + ('0' + (idx + 1)).slice(-2);
+}
+
+function nextMonthKey_(key) {
+  const parts = monthSortKey_(key).split('-');
+  return monthKey_(new Date(Number(parts[0]), Number(parts[1]), 1));
+}
+
+/** The closing balance of a month row. Rows added by hand may not have one yet. */
+function closingBalance_(row) {
+  if (row[7] !== '' && !isNaN(Number(row[7]))) return Number(row[7]);
+  return balance_(row[1], row[2], row[3], row[4]);
+}
+
+function balance_(rentDue, prevBalance, rentPaid, duesPaid) {
+  const n = v => Number(v) || 0;
+  const total = (n(rentDue) - n(rentPaid)) + (n(prevBalance) - n(duesPaid));
+  return Math.round(total * 100) / 100;
 }
 
 function getBalancesForMonth_(key) {
-  const sh = ss_().getSheetByName(key);
-  const balances = {};
+  const sh = key ? ss_().getSheetByName(key) : null;
+  const balances = Object.create(null);
   if (!sh) return balances;
   const data = sh.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
-    const room = data[i][0];
-    if (!room) continue;
-    balances[room] = Number(data[i][7]) || 0;
+    if (!data[i][0]) continue;
+    balances[String(data[i][0])] = closingBalance_(data[i]);
   }
   return balances;
 }
 
-/** Fill a brand new month tab from the master list, carrying dues forward. */
-function seedMonthFromRooms_(monthSheet, key) {
-  const roomsData = getRoomsSheet_().getDataRange().getValues();
-  const prevKey = prevMonthKeyFromKey_(key);
-  const prevBalances = getBalancesForMonth_(prevKey);
+/** Rent for one row of Rooms in one month: 0 before the tenant joins and after they leave. */
+function rentForMonth_(roomRow, key) {
+  const month = monthSortKey_(key);
+  const doj = toDateInputValue_(roomRow[3]);
+  const doe = toDateInputValue_(roomRow[4]);
+  if (doj && doj.slice(0, 7) > month) return 0;
+  const letAgain = doj && doj > doe;
+  if (doe && doe.slice(0, 7) < month && !letAgain) return 0;
+  return Number(roomRow[1]) || 0;
+}
 
+function hasRows_(sh) {
+  return !!sh && sh.getLastRow() > 1;
+}
+
+/** Fill a month tab from the master list, carrying dues forward. */
+function seedMonth_(key, prevKey, roomsData) {
+  const prevBalances = getBalancesForMonth_(prevKey);
+  const rows = [['Room', 'RentDue', 'PrevBalance', 'RentPaid', 'DuesPaid',
+                 'RentPaidAt', 'DuesPaidAt', 'NewBalance']];
   for (let i = 1; i < roomsData.length; i++) {
     const room = roomsData[i][0];
     if (!room) continue;
-    const rent = Number(roomsData[i][1]) || 0;
-    const prevBal = prevBalances[room] || 0;
-    const newBalance = rent + prevBal;
-    monthSheet.appendRow([room, rent, prevBal, 0, 0, '', '', newBalance]);
+    const rent = rentForMonth_(roomsData[i], key);
+    const prevBal = prevBalances[String(room)] || 0;
+    rows.push([asText_(room), rent, prevBal, 0, 0, '', '', balance_(rent, prevBal, 0, 0)]);
+  }
+  const sh = ss_().getSheetByName(key) || ss_().insertSheet(key);
+  sh.getRange(1, 1, rows.length, 8).setValues(rows);   // one write, so a month is never half filled
+  sh.setFrozenRows(1);
+}
+
+/**
+ * Creates this month's tab if it isn't there. If nobody opened the app for a
+ * while, the months in between are created too, so their rent and any older
+ * dues still carry forward. Call inside withLock_.
+ */
+function ensureMonth_(key) {
+  if (hasRows_(ss_().getSheetByName(key))) return;
+  const roomsData = getRoomsSheet_().getDataRange().getValues();
+  if (!roomsData.slice(1).some(r => r[0])) return;   // no units yet: leave the month for later
+
+  let prev = '';
+  ss_().getSheets().forEach(sh => {
+    const name = sh.getName();
+    const sort = monthSortKey_(name);
+    if (sort && sort < monthSortKey_(key) && sort > monthSortKey_(prev) && hasRows_(sh)) prev = name;
+  });
+
+  let next = prev ? nextMonthKey_(prev) : key;
+  while (true) {
+    seedMonth_(next, prev, roomsData);
+    if (next === key) return;
+    prev = next;
+    next = nextMonthKey_(next);
   }
 }
 
-function getMonthSheet_(key, createIfMissing) {
-  const ss = ss_();
-  let sh = ss.getSheetByName(key);
-  if (!sh && createIfMissing) {
-    sh = ss.insertSheet(key);
-    sh.appendRow(['Room', 'RentDue', 'PrevBalance', 'RentPaid', 'DuesPaid',
-                  'RentPaidAt', 'DuesPaidAt', 'NewBalance']);
-    sh.setFrozenRows(1);
-    seedMonthFromRooms_(sh, key);
-  }
-  return sh;
+/** This month's rows, header first. Takes the lock only when the tab has to be created. */
+function readMonth_(key) {
+  if (!hasRows_(ss_().getSheetByName(key))) withLock_(() => ensureMonth_(key));
+  const sh = ss_().getSheetByName(key);
+  return sh ? sh.getDataRange().getValues() : [];
 }
 
 // ---------------------------------------------------------------- read API
 
+function formatPaidAt_(v) {
+  if (!v) return '';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return String(v);   // something typed in by hand
+  return Utilities.formatDate(d, Session.getScriptTimeZone(), CONFIG.TIMESTAMP_FORMAT);
+}
+
 function getCurrentMonthData() {
   const key = monthKey_();
-  const sh = getMonthSheet_(key, true);
-  const data = sh.getDataRange().getValues();
+  const data = readMonth_(key);
   const rows = [];
   let collected = 0, pending = 0;
 
@@ -113,20 +193,13 @@ function getCurrentMonthData() {
     const prevBalance = Number(data[i][2]) || 0;
     const rentPaid = Number(data[i][3]) || 0;
     const duesPaid = Number(data[i][4]) || 0;
-    const rentPaidAt = data[i][5]
-      ? Utilities.formatDate(new Date(data[i][5]), Session.getScriptTimeZone(), CONFIG.TIMESTAMP_FORMAT)
-      : '';
-    const duesPaidAt = data[i][6]
-      ? Utilities.formatDate(new Date(data[i][6]), Session.getScriptTimeZone(), CONFIG.TIMESTAMP_FORMAT)
-      : '';
+    const balance = closingBalance_(data[i]);
 
-    const rentIsPaid = rentPaid > 0;
+    const credit = Math.max(0, -prevBalance);   // overpaid last month
     const hasDues = prevBalance > 0;
-    const duesIsPaid = !hasDues || duesPaid > 0;
 
     collected += rentPaid + duesPaid;
-    if (!rentIsPaid) pending += rentDue;
-    if (hasDues && !duesIsPaid) pending += prevBalance;
+    pending += Math.max(0, balance);            // includes what a part payment left open
 
     rows.push({
       room: String(data[i][0]),
@@ -134,11 +207,14 @@ function getCurrentMonthData() {
       prevBalance: prevBalance,
       rentPaid: rentPaid,
       duesPaid: duesPaid,
-      rentPaidAt: rentPaidAt,
-      duesPaidAt: duesPaidAt,
-      rentIsPaid: rentIsPaid,
+      rentPaidAt: formatPaidAt_(data[i][5]),
+      duesPaidAt: formatPaidAt_(data[i][6]),
+      credit: credit,
+      rentToPay: Math.max(0, rentDue - credit),
+      balance: balance,
+      rentIsPaid: rentPaid > 0,
       hasDues: hasDues,
-      duesIsPaid: duesIsPaid
+      duesIsPaid: !hasDues || duesPaid > 0
     });
   }
 
@@ -147,67 +223,53 @@ function getCurrentMonthData() {
 
 // ---------------------------------------------------------------- write API
 
-/** type is 'rent' or 'dues'. */
-function markPaid(room, type, amount) {
-  const key = monthKey_();
-  const sh = getMonthSheet_(key, true);
-  const data = sh.getDataRange().getValues();
-
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]) === String(room)) {
-      const rowIndex = i + 1;
-      const amt = Number(amount) || 0;
-      const now = new Date();
-
-      if (type === 'rent') {
-        sh.getRange(rowIndex, 4).setValue(amt);
-        sh.getRange(rowIndex, 6).setValue(now);
-      } else {
-        sh.getRange(rowIndex, 5).setValue(amt);
-        sh.getRange(rowIndex, 7).setValue(now);
-      }
-
-      const rentDue = Number(data[i][1]) || 0;
-      const prevBalance = Number(data[i][2]) || 0;
-      const rentPaid = type === 'rent' ? amt : (Number(data[i][3]) || 0);
-      const duesPaid = type === 'dues' ? amt : (Number(data[i][4]) || 0);
-      const newBalance = (rentDue - rentPaid) + (prevBalance - duesPaid);
-      sh.getRange(rowIndex, 8).setValue(newBalance);
-
-      return { success: true };
-    }
+/**
+ * type is 'rent' or 'dues'. monthLabel is the month the page was showing: a
+ * page left open past midnight on the 1st must not write into the new month.
+ */
+function markPaid(room, type, amount, monthLabel) {
+  const amt = Math.round(Number(amount) * 100) / 100;
+  if (!isFinite(amt) || amt <= 0) {
+    return { success: false, error: 'Enter an amount greater than zero.' };
   }
-  return { success: false, error: 'Room not found: ' + room };
+  return writePayment_(room, type, amt, monthLabel);
 }
 
-function undoPaid(room, type) {
-  const key = monthKey_();
-  const sh = getMonthSheet_(key, true);
-  const data = sh.getDataRange().getValues();
+function undoPaid(room, type, monthLabel) {
+  return writePayment_(room, type, 0, monthLabel);
+}
 
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]) === String(room)) {
-      const rowIndex = i + 1;
-
-      if (type === 'rent') {
-        sh.getRange(rowIndex, 4).setValue(0);
-        sh.getRange(rowIndex, 6).setValue('');
-      } else {
-        sh.getRange(rowIndex, 5).setValue(0);
-        sh.getRange(rowIndex, 7).setValue('');
-      }
-
-      const rentDue = Number(data[i][1]) || 0;
-      const prevBalance = Number(data[i][2]) || 0;
-      const rentPaid = type === 'rent' ? 0 : (Number(data[i][3]) || 0);
-      const duesPaid = type === 'dues' ? 0 : (Number(data[i][4]) || 0);
-      const newBalance = (rentDue - rentPaid) + (prevBalance - duesPaid);
-      sh.getRange(rowIndex, 8).setValue(newBalance);
-
-      return { success: true };
-    }
+/** amt 0 clears the payment. */
+function writePayment_(room, type, amt, monthLabel) {
+  if (type !== 'rent' && type !== 'dues') {
+    return { success: false, error: 'Unknown payment type: ' + type };
   }
-  return { success: false, error: 'Room not found: ' + room };
+  const key = monthKey_();
+  if (monthLabel !== key) {
+    return { success: false, error: 'It is now ' + key + '. The page has been refreshed, please try again.' };
+  }
+
+  return withLock_(() => {
+    ensureMonth_(key);
+    const sh = ss_().getSheetByName(key);
+    const rowIndex = sh ? findRoomRow_(sh, room) : -1;
+    if (rowIndex === -1) return { success: false, error: 'Room not found: ' + room };
+
+    const row = sh.getRange(rowIndex, 1, 1, 8).getValues()[0];
+    const paidCol = type === 'rent' ? 3 : 4;   // zero-based, in row
+    if (amt && Number(row[paidCol]) > 0) {
+      return {
+        success: false,
+        error: CONFIG.UNIT_LABEL + ' ' + room + ' is already marked paid. To change the amount, tap Undo first.'
+      };
+    }
+
+    row[paidCol] = amt;
+    sh.getRange(rowIndex, paidCol + 1).setValue(amt);
+    sh.getRange(rowIndex, paidCol + 3).setValue(amt ? new Date() : '');
+    sh.getRange(rowIndex, 8).setValue(balance_(row[1], row[2], row[3], row[4]));
+    return { success: true };
+  });
 }
 
 // ---------------------------------------------------------------- export
@@ -234,7 +296,8 @@ function findRoomRow_(sh, room) {
 function toDateInputValue_(v) {
   if (!v) return '';
   if (v instanceof Date) {
-    return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    // a date cell is midnight in the spreadsheet's zone, which may not be the script's
+    return Utilities.formatDate(v, ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
   }
   const s = String(v).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
@@ -242,13 +305,9 @@ function toDateInputValue_(v) {
 }
 
 function computeOutstanding_(room) {
-  const key = monthKey_();
-  const sh = getMonthSheet_(key, true);
-  const data = sh.getDataRange().getValues();
+  const data = readMonth_(monthKey_());
   for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]) === String(room)) {
-      return Number(data[i][7]) || 0;
-    }
+    if (String(data[i][0]) === String(room)) return closingBalance_(data[i]);
   }
   return 0;
 }
@@ -261,35 +320,64 @@ function getRoomDetails(room) {
   const rowVals = sh.getRange(rowIndex, 1, 1, 6).getValues()[0];
   const rent = Number(rowVals[1]) || 0;
   const advance = Number(rowVals[2]) || 0;
-  const dojRaw = rowVals[3] ? String(rowVals[3]) : '';
-  const doeRaw = rowVals[4] ? String(rowVals[4]) : '';
-
   const outstanding = computeOutstanding_(room);
-  const hasDoe = !!doeRaw;
 
   return {
     room: String(room),
     rent: rent,
     advance: advance,
-    dojRaw: dojRaw,
-    doeRaw: doeRaw,
     dojInput: toDateInputValue_(rowVals[3]),
     doeInput: toDateInputValue_(rowVals[4]),
     outstanding: outstanding,
     settlement: advance - outstanding,
-    hasDoe: hasDoe
+    hasDoe: !!rowVals[4]
   };
 }
 
+/**
+ * New dates can mean this month is no longer charged (the tenant left last
+ * month) or is charged after all. A month already paid is left alone.
+ */
+function changeRentDue_(room, key, rentDue) {
+  const sh = ss_().getSheetByName(key);
+  const rowIndex = sh ? findRoomRow_(sh, room) : -1;
+  if (rowIndex === -1) return;
+  const row = sh.getRange(rowIndex, 1, 1, 8).getValues()[0];
+  if (Number(row[3]) > 0) return;
+  sh.getRange(rowIndex, 2).setValue(rentDue);
+  sh.getRange(rowIndex, 8).setValue(balance_(rentDue, row[2], row[3], row[4]));
+}
+
+/** '' or a real YYYY-MM-DD date. Anything else, a formula for instance, must not reach a cell. */
+function isDateInput_(s) {
+  if (s === '') return true;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+}
+
 function saveRoomDates(room, doj, doe) {
-  const sh = getRoomsSheet_();
-  const rowIndex = findRoomRow_(sh, room);
-  if (rowIndex === -1) return { error: 'Room not found: ' + room };
+  doj = String(doj || '');
+  doe = String(doe || '');
+  if (!isDateInput_(doj) || !isDateInput_(doe)) return { error: 'Dates must be YYYY-MM-DD.' };
 
-  sh.getRange(rowIndex, 4).setValue(doj || '');
-  sh.getRange(rowIndex, 5).setValue(doe || '');
-
-  return getRoomDetails(room);
+  const saved = withLock_(() => {
+    const sh = getRoomsSheet_();
+    const rowIndex = findRoomRow_(sh, room);
+    if (rowIndex === -1) return false;
+    const key = monthKey_();
+    const before = sh.getRange(rowIndex, 1, 1, 6).getValues()[0];
+    const after = before.slice();
+    after[3] = doj;
+    after[4] = doe;
+    sh.getRange(rowIndex, 4, 1, 2).setValues([[doj, doe]]);
+    if (rentForMonth_(before, key) !== rentForMonth_(after, key)) {
+      changeRentDue_(room, key, rentForMonth_(after, key));
+    }
+    return true;
+  });
+  return saved ? getRoomDetails(room) : { error: 'Room not found: ' + room };
 }
 
 // ---------------------------------------------------------------- first run
