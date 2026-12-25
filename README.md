@@ -1,24 +1,14 @@
-<div align="center">
+# Rent Tracker
 
-# 🏠 Rent Tracker
+**One tap to record rent. One sheet to track what's due.**
 
-### 👆 Tap • ✅ Record • 🔁 Carry Forward • 📥 Export
+A Google Apps Script web app for owners who keep room payments in Google Sheets. Record a payment from your phone and keep the ledger in a spreadsheet you control.
 
-> **A one-tap rent ledger for small landlords — built on Google Sheets and Google Apps Script. Open a page, tap a room, confirm the amount. That's the whole job.**
+| Record | Carry forward | Review |
+| --- | --- | --- |
+| Log a payment with its timestamp. | Include unpaid balances in the next month's dues. | Check the ledger or export the data from your sheet. |
 
-🟩 **Google Apps Script** • 📗 **Google Sheets** • 📱 **Phone & Laptop** • ☁️ **No Server** • 🔑 **No API Keys** • 📄 **MIT License**
-
-### ⏱️ Setup Time
-
-```text
-██████████████████████████████  ~10 minutes
-```
-
-**Cost:** ₹0 / month • **Dependencies:** none • **Accounts needed:** 1 Google account
-
-</div>
-
----
+[Set up your sheet](#setup) · [Daily use](#daily-use) · [Sheet schema](docs/SHEET-SCHEMA.md) · [MIT license](LICENSE)
 
 # 📖 About This Repository
 
@@ -97,6 +87,8 @@ NewBalance = (RentDue − RentPaid) + (PrevBalance − DuesPaid)
 That number becomes next month's `PrevBalance`. Nothing gets written off unless someone explicitly pays it.
 
 ---
+
+<a id="setup"></a>
 
 # 🚀 Setup — Step By Step
 
@@ -206,6 +198,8 @@ The URL is a normal web page, so it can live on a phone home screen like an app:
 🎉 Done. Tapping that icon opens the ledger.
 
 ---
+
+<a id="daily-use"></a>
 
 # 📱 Daily Use
 
