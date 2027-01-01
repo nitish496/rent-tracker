@@ -196,7 +196,7 @@
 
 <script>
   // Settings come straight from Config.gs — nothing is hardcoded here.
-  const CFG = <?!= JSON.stringify(config) ?>;
+  const CFG = <?!= JSON.stringify(config).replace(/</g, '\\u003c') ?>;
 
   let currentData = null;
   let activePay = null;
@@ -209,6 +209,11 @@
     return Math.round(n).toLocaleString(CFG.NUMBER_LOCALE);
   }
 
+  /** Everything from the sheet goes through this before it becomes HTML. */
+  function esc(v){
+    return String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  }
+
   document.getElementById('payAmountLabel').textContent = 'Amount (' + CFG.CURRENCY_SYMBOL + ')';
 
   function load(){
@@ -218,14 +223,27 @@
 
   function onError(err){
     document.getElementById('loading').style.display = 'none';
-    document.getElementById('errorBox').innerHTML =
-      '<div class="error-box">Something went wrong: ' + (err && err.message ? err.message : err) + '</div>';
+    const box = document.createElement('div');
+    box.className = 'error-box';
+    box.textContent = 'Something went wrong: ' + (err && err.message ? err.message : err);
+    document.getElementById('errorBox').replaceChildren(box);
+    window.scrollTo(0, 0);
+  }
+
+  /** After a refused or failed write: say why, and show what the sheet really has now. */
+  function onWriteError(err){
+    onError(err);
+    google.script.run.withSuccessHandler(showData).withFailureHandler(function(){}).getCurrentMonthData();
   }
 
   function onData(data){
+    document.getElementById('errorBox').innerHTML = '';
+    showData(data);
+  }
+
+  function showData(data){
     currentData = data;
     document.getElementById('loading').style.display = 'none';
-    document.getElementById('errorBox').innerHTML = '';
     document.getElementById('monthLabel').textContent = CFG.APP_TITLE + ' · ' + data.monthLabel;
     document.getElementById('collectedVal').textContent = fmt(data.collected);
     document.getElementById('pendingVal').textContent = fmt(data.pending);
@@ -238,18 +256,26 @@
 
     if (!currentData.rooms.length){
       grid.innerHTML = '<div class="loading">Nothing set up yet. Add rows to the "'
-        + CFG.ROOMS_SHEET_NAME + '" tab of the sheet.</div>';
+        + esc(CFG.ROOMS_SHEET_NAME) + '" tab of the sheet.</div>';
       return;
     }
 
-    currentData.rooms.forEach(r => {
-      const allPaid = r.rentIsPaid && r.duesIsPaid;
+    currentData.rooms.forEach((r, i) => {
+      const allPaid = r.rentIsPaid && r.duesIsPaid && r.balance <= 0;
       const card = document.createElement('div');
       card.className = 'card' + (allPaid ? ' all-paid' : '');
 
-      const rentLine = r.rentIsPaid
-        ? `<div class="paid-line"><span class="when">Rent paid · ${r.rentPaidAt}</span><button class="undo" onclick="undo('${r.room}','rent')">Undo</button></div>`
-        : `<button class="btn-pay" onclick="openPayModal('${r.room}','rent',${r.rentDue})">Mark Rent Paid</button>`;
+      // Buttons carry the card's index, never its label: a label can contain quotes.
+      const paidLine = (type, word, paid, due, when) => `
+        <div class="paid-line"><span class="when">${word} paid${paid < due ? ' in part: ' + fmt(paid) : ''} · ${esc(when)}</span><button class="undo" data-act="undo" data-type="${type}" data-i="${i}">Undo</button></div>`;
+
+      let rentLine;
+      if (r.rentIsPaid) rentLine = paidLine('rent', 'Rent', r.rentPaid, r.rentToPay, r.rentPaidAt);
+      else if (r.rentToPay > 0) rentLine = `<button class="btn-pay" data-act="pay" data-type="rent" data-i="${i}">Mark Rent Paid</button>`;
+      else rentLine = `<div class="paid-line"><span class="when">${r.rentDue > 0 ? 'Covered by credit' : 'No rent due this month'}</span></div>`;
+
+      const creditLine = r.credit > 0
+        ? `<div class="paid-line"><span class="when">Credit from last month: ${fmt(r.credit)}</span></div>` : '';
 
       let duesLine = '';
       if (r.hasDues){
@@ -257,25 +283,26 @@
           <div class="line">
             <div class="line-label">Pending dues</div>
             <div class="line-row">
-              <div class="line-amount"><span class="rupee">${CFG.CURRENCY_SYMBOL}</span>${num(r.prevBalance)}</div>
+              <div class="line-amount"><span class="rupee">${esc(CFG.CURRENCY_SYMBOL)}</span>${num(r.prevBalance)}</div>
             </div>
             ${ r.duesIsPaid
-                ? `<div class="paid-line"><span class="when">Dues paid · ${r.duesPaidAt}</span><button class="undo" onclick="undo('${r.room}','dues')">Undo</button></div>`
-                : `<button class="btn-pay dues-btn" onclick="openPayModal('${r.room}','dues',${r.prevBalance})">Mark Dues Paid</button>`
+                ? paidLine('dues', 'Dues', r.duesPaid, r.prevBalance, r.duesPaidAt)
+                : `<button class="btn-pay dues-btn" data-act="pay" data-type="dues" data-i="${i}">Mark Dues Paid</button>`
             }
           </div>`;
       }
 
       card.innerHTML = `
         <div class="card-head">
-          <div class="room-no">${r.room}</div>
-          <button class="details-link" onclick="openDetailModal('${r.room}')">Details</button>
+          <div class="room-no">${esc(r.room)}</div>
+          <button class="details-link" data-act="details" data-i="${i}">Details</button>
         </div>
         <div class="line">
           <div class="line-label">This month's rent</div>
           <div class="line-row">
-            <div class="line-amount"><span class="rupee">${CFG.CURRENCY_SYMBOL}</span>${num(r.rentDue)}</div>
+            <div class="line-amount"><span class="rupee">${esc(CFG.CURRENCY_SYMBOL)}</span>${num(r.rentDue)}</div>
           </div>
+          ${creditLine}
           ${rentLine}
         </div>
         ${duesLine}
@@ -283,6 +310,16 @@
       grid.appendChild(card);
     });
   }
+
+  document.getElementById('grid').addEventListener('click', function(ev){
+    const btn = ev.target.closest('[data-act]');
+    if (!btn) return;
+    const r = currentData.rooms[btn.dataset.i];
+    const type = btn.dataset.type;
+    if (btn.dataset.act === 'details') openDetailModal(r.room);
+    else if (btn.dataset.act === 'undo'){ btn.disabled = true; undo(r.room, type); }
+    else openPayModal(r.room, type, type === 'rent' ? r.rentToPay : r.prevBalance);
+  });
 
   function openPayModal(room, type, due){
     activePay = { room, type };
@@ -297,31 +334,47 @@
     activePay = null;
   }
   function confirmPay(){
-    const amt = Number(document.getElementById('payAmount').value) || 0;
+    const amt = Number(document.getElementById('payAmount').value);
+    if (!(amt > 0)){ document.getElementById('payAmount').focus(); return; }
     const { room, type } = activePay;
     document.getElementById('payConfirmBtn').disabled = true;
     google.script.run.withSuccessHandler(function(res){
       document.getElementById('payConfirmBtn').disabled = false;
       closePayModal();
-      if (res.success){ load(); } else { onError(res.error || 'Could not save this payment.'); }
+      if (res.success){ load(); } else { onWriteError(res.error || 'Could not save this payment.'); }
     }).withFailureHandler(function(err){
       document.getElementById('payConfirmBtn').disabled = false;
-      onError(err);
-    }).markPaid(room, type, amt);
+      closePayModal();
+      onWriteError(err);
+    }).markPaid(room, type, amt, currentData.monthLabel);
   }
   function undo(room, type){
-    google.script.run.withSuccessHandler(function(){ load(); }).withFailureHandler(onError).undoPaid(room, type);
+    google.script.run.withSuccessHandler(function(res){
+      if (res.success){ load(); } else { onWriteError(res.error); }
+    }).withFailureHandler(onWriteError).undoPaid(room, type, currentData.monthLabel);
   }
 
   function openDetailModal(room){
     activeDetailRoom = room;
     document.getElementById('detailRoomTitle').textContent = CFG.UNIT_LABEL + ' ' + room;
     document.getElementById('settlementBox').innerHTML = '';
+    // Never show, or save, the previous unit's dates while this one loads.
+    document.getElementById('detailRent').textContent = '—';
+    document.getElementById('detailAdvance').textContent = '—';
+    document.getElementById('detailDoj').value = '';
+    document.getElementById('detailDoe').value = '';
+    document.getElementById('detailSaveBtn').disabled = true;
     document.getElementById('detailOverlay').classList.add('open');
-    google.script.run.withSuccessHandler(fillDetail).withFailureHandler(onError).getRoomDetails(room);
+    google.script.run.withSuccessHandler(fillDetail).withFailureHandler(onDetailError).getRoomDetails(room);
+  }
+  function onDetailError(err){
+    closeDetailModal();
+    onError(err);
   }
   function fillDetail(d){
-    if (d.error){ onError(d.error); return; }
+    if (d.error){ onDetailError(d.error); return; }
+    if (d.room !== activeDetailRoom) return;   // a slow answer for a unit already closed
+    document.getElementById('detailSaveBtn').disabled = false;
     document.getElementById('detailRent').textContent = fmt(d.rent);
     document.getElementById('detailAdvance').textContent = fmt(d.advance);
     document.getElementById('detailDoj').value = d.dojInput || '';
@@ -349,12 +402,9 @@
     const doe = document.getElementById('detailDoe').value;
     document.getElementById('detailSaveBtn').disabled = true;
     google.script.run.withSuccessHandler(function(d){
-      document.getElementById('detailSaveBtn').disabled = false;
       fillDetail(d);
-    }).withFailureHandler(function(err){
-      document.getElementById('detailSaveBtn').disabled = false;
-      onError(err);
-    }).saveRoomDates(activeDetailRoom, doj, doe);
+      if (!d.error) load();   // the dates can change this month's rent
+    }).withFailureHandler(onDetailError).saveRoomDates(activeDetailRoom, doj, doe);
   }
 
   load();
